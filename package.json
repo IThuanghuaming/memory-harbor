@@ -1,0 +1,31 @@
+{
+  "name": "memory-harbor",
+  "version": "0.1.0",
+  "description": "Project context ledger that lets any AI coding agent pick up where the last one left off.",
+  "type": "module",
+  "bin": {
+    "memory-harbor": "bin/harbor.mjs",
+    "harbor": "bin/harbor.mjs"
+  },
+  "files": [
+    "bin"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IThuanghuaming/memory-harbor.git"
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "agents-md",
+    "context",
+    "memory",
+    "handoff"
+  ]
+}
