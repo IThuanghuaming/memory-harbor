@@ -43,6 +43,7 @@ test('init creates the ledger, the rules block, hooks and the vendored script', 
   assert.match(p.json('.codex/hooks.json').hooks.SessionStart[0].hooks[0].command, /hook session-start --agent codex/);
   assert.deepEqual(p.json('.claude/settings.json').hooks.PreCompact[0].hooks[0].args.slice(1), ['hook', 'pre-compact', '--agent', 'claude']);
   assert.equal(p.json('.cursor/hooks.json').version, 1);
+  assert.equal(p.json('.harbor/manifest.json').mode, 'team');
 });
 
 test('init is repeatable and keeps existing content, hooks and ledger data', () => {
@@ -74,6 +75,41 @@ test('init --agents and --domain narrow hooks and pre-create domain files', () =
   assert.match(p.read('.harbor/domain/rules.md'), /^# Business rules/);
   assert.match(p.read('.harbor/INDEX.md'), /- domain\/roles\.md: Roles and permissions/);
   assert.equal(p.cli('init', '--agents', 'nope').status, 1);
+});
+
+test('init --mode personal hides the ledger from git and uses personal agent files', () => {
+  const p = project(false);
+  p.write('AGENTS.md', '# Team rules\n');
+  p.write('.gitignore', 'node_modules/\n');
+  p.commit('base');
+  const out = ok(p.cli('init', '--mode', 'personal'));
+  assert.equal(p.json('.harbor/manifest.json').mode, 'personal');
+  assert.equal(p.git('status', '--porcelain').stdout, ' M AGENTS.md\n');
+  assert.match(out, /tracked by git[^\n]*AGENTS\.md/);
+  assert.equal(p.read('.gitignore'), 'node_modules/\n');
+  assert.match(p.read('.git/info/exclude'), /# harbor:begin[^\n]*\n\/\.harbor\/\n[\s\S]*# harbor:end/);
+  assert.ok(!fs.existsSync(path.join(p.dir, '.claude/settings.json')));
+  assert.ok(!fs.existsSync(path.join(p.dir, 'CLAUDE.md')));
+  assert.match(p.read('CLAUDE.local.md'), /@AGENTS\.md/);
+  assert.deepEqual(p.json('.claude/settings.local.json').hooks.SessionStart[0].hooks[0].args.slice(1), ['hook', 'session-start', '--agent', 'claude']);
+  ok(p.save({ summary: 'saved' }));
+  assert.match(ok(p.vendored(['status'])), /No file changes since the last save/);
+});
+
+test('the mode is remembered and can be switched back to team', () => {
+  const p = project('--mode', 'personal');
+  ok(p.cli('init'));
+  assert.equal(p.json('.harbor/manifest.json').mode, 'personal');
+  assert.equal(p.read('.git/info/exclude').match(/harbor:begin/g).length, 1);
+  assert.equal(p.git('status', '--porcelain').stdout, '?? src/\n');
+  assert.equal(p.cli('init', '--mode', 'solo').status, 1);
+  assert.match(ok(p.cli('init', '--mode', 'team')), /Next: commit/);
+  assert.equal(p.json('.harbor/manifest.json').mode, 'team');
+  assert.doesNotMatch(p.read('.git/info/exclude'), /harbor/);
+  assert.ok(!fs.existsSync(path.join(p.dir, '.claude/settings.local.json')));
+  assert.ok(!fs.existsSync(path.join(p.dir, 'CLAUDE.local.md')));
+  assert.match(p.read('CLAUDE.md'), /@AGENTS\.md/);
+  assert.ok(p.json('.claude/settings.json').hooks.SessionStart);
 });
 
 test('save writes every part of the ledger from one JSON file', () => {

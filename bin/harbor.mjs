@@ -13,10 +13,13 @@ const SAVE = `node ${SCRIPT} save`;
 const ENTRIES = '<!-- harbor:entries -->';
 const BLOCK = ['<!-- harbor:begin (managed by harbor init) -->', '<!-- harbor:end -->'];
 const BLOCK_RE = /<!-- harbor:begin[^>]*-->[\s\S]*?<!-- harbor:end[^>]*-->/;
+const EXCLUDE = ['# harbor:begin (managed by harbor init)', '# harbor:end'];
+const EXCLUDE_RE = /# harbor:begin[^\n]*\n[\s\S]*?# harbor:end[^\n]*/;
 const DOMAIN = ['<!-- harbor:domain-begin (managed by harbor) -->', '<!-- harbor:domain-end -->'];
 const DOMAIN_RE = /<!-- harbor:domain-begin[^>]*-->[\s\S]*?<!-- harbor:domain-end[^>]*-->/;
 const LIMITS = { journal: 20, done: 30, state: 6000, entry: 2000, files: 30 };
 const AGENTS = ['codex', 'claude', 'cursor'];
+const MODES = ['team', 'personal'];
 const STATE_KEYS = ['focus', 'progress', 'next', 'blockers'];
 const TASK_RE = /^- \[( |x|X)\] T-(\d+)\s+(.*)$/;
 const CATEGORY_RE = /^[a-z0-9][a-z0-9-]*$/;
@@ -159,7 +162,7 @@ JSON 格式见 \`${SAVE} --help\`，只有 \`summary\` 必填。不要手动修�
 const HELP = `Memory Harbor ${VERSION}: project context ledger for AI coding agents
 
 Usage:
-  harbor init [--lang en|zh] [--agents codex,claude,cursor|none] [--domain rules,roles,...]
+  harbor init [--lang en|zh] [--mode team|personal] [--agents codex,claude,cursor|none] [--domain rules,roles,...]
   harbor save --file <path> | --stdin | --summary "..." [options]
   harbor status
   harbor hook <session-start|pre-compact> --agent <codex|claude|cursor>
@@ -672,13 +675,19 @@ function cmdHook(argv) {
 
 // ---------- init ----------
 
-function upsertBlock(file, body) {
-  const block = `${BLOCK[0]}\n${body}\n${BLOCK[1]}`;
+function upsertBlock(file, body, marks = BLOCK, re = BLOCK_RE) {
+  const block = `${marks[0]}\n${body}\n${marks[1]}`;
   const current = exists(file) ? read(file) : '';
-  const next = BLOCK_RE.test(current) ? current.replace(BLOCK_RE, () => block) : `${current.trim() ? `${current.trimEnd()}\n\n` : ''}${block}\n`;
+  const next = re.test(current) ? current.replace(re, () => block) : `${current.trim() ? `${current.trimEnd()}\n\n` : ''}${block}\n`;
   if (next === current) return false;
   write(file, next);
   return true;
+}
+
+function removeBlock(file, re = BLOCK_RE) {
+  if (!exists(file) || !re.test(read(file))) return;
+  const rest = read(file).replace(re, '').trimEnd();
+  if (rest) write(file, `${rest}\n`); else fs.rmSync(file);
 }
 
 function mergeHooks(file, events, base) {
@@ -695,6 +704,20 @@ function mergeHooks(file, events, base) {
   write(file, `${JSON.stringify(config, null, 2)}\n`);
 }
 
+function stripHooks(file) {
+  if (!exists(file) || !read(file).includes('harbor.mjs')) return;
+  let config;
+  try { config = JSON.parse(read(file)); } catch { return; }
+  if (!config?.hooks || typeof config.hooks !== 'object') return;
+  for (const [event, entries] of Object.entries(config.hooks)) {
+    if (!Array.isArray(entries)) continue;
+    const kept = entries.filter((e) => !JSON.stringify(e).includes('harbor.mjs'));
+    if (kept.length) config.hooks[event] = kept; else delete config.hooks[event];
+  }
+  if (!Object.keys(config.hooks).length) delete config.hooks;
+  if (Object.keys(config).length) write(file, `${JSON.stringify(config, null, 2)}\n`); else fs.rmSync(file);
+}
+
 const hookConfigs = {
   codex: () => {
     const hook = (event, statusMessage) => ({ type: 'command', command: `node ${SCRIPT} hook ${event} --agent codex`, statusMessage });
@@ -703,12 +726,12 @@ const hookConfigs = {
       PreCompact: { matcher: 'manual|auto', hooks: [hook('pre-compact', 'Memory Harbor snapshot')] },
     }, {}];
   },
-  claude: () => {
+  claude: (personal) => {
     const hook = (event) => ({ type: 'command', command: 'node', args: [`\${CLAUDE_PROJECT_DIR}/${SCRIPT}`, 'hook', event, '--agent', 'claude'] });
-    return ['.claude/settings.json', {
+    return [personal ? '.claude/settings.local.json' : '.claude/settings.json', {
       SessionStart: { matcher: 'startup|resume|clear|compact', hooks: [hook('session-start')] },
       PreCompact: { matcher: 'manual|auto', hooks: [hook('pre-compact')] },
-    }, {}];
+    }, {}, personal ? '.claude/settings.json' : '.claude/settings.local.json'];
   },
   cursor: () => {
     const hook = (event) => ({ command: `node ${SCRIPT} hook ${event} --agent cursor` });
@@ -727,6 +750,9 @@ function cmdInit(argv) {
   }
   const lang = old?.lang ?? (typeof args.lang === 'string' ? args.lang : 'en');
   const t = T[lang] ?? fail(`Unknown language "${lang}". Use en or zh.`);
+  const mode = args.mode === undefined ? old?.mode ?? 'team' : args.mode;
+  if (!MODES.includes(mode)) fail(`Unknown mode "${mode}". Use ${MODES.join(' or ')}.`);
+  const personal = mode === 'personal';
   const agents = args.agents === 'none' ? [] : typeof args.agents === 'string' ? args.agents.split(',').map((a) => a.trim()).filter(Boolean) : AGENTS;
   for (const a of agents) if (!AGENTS.includes(a)) fail(`Unknown agent "${a}". Use ${AGENTS.join(', ')} or none.`);
   const categories = typeof args.domain === 'string' ? args.domain.split(',').map((c) => c.trim().toLowerCase()).filter(Boolean) : [];
@@ -751,7 +777,7 @@ function cmdInit(argv) {
     write(at('INDEX.md'), domainIndex(read(at('INDEX.md')), files, t));
   }
   const now = stamp().iso;
-  const manifest = { schemaVersion: 1, project, lang, createdAt: now, lastSavedAt: null, lastAgent: null, lastCommit: null, lastTree: null, saveCount: 0, nextTaskId: 1, nextDecisionId: 1, ...old, harborVersion: VERSION };
+  const manifest = { schemaVersion: 1, project, lang, createdAt: now, lastSavedAt: null, lastAgent: null, lastCommit: null, lastTree: null, saveCount: 0, nextTaskId: 1, nextDecisionId: 1, ...old, mode, harborVersion: VERSION };
   write(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   if (!old) done.push(`created ${DIR}/manifest.json`);
 
@@ -761,24 +787,42 @@ function cmdInit(argv) {
     done.push(`installed ${SCRIPT} (${VERSION})`);
   }
 
+  const mine = [`${DIR}/`, 'AGENTS.md'];
   if (upsertBlock(path.join(root, 'AGENTS.md'), t.rules)) done.push('updated AGENTS.md');
   if (agents.includes('claude')) {
-    const file = path.join(root, 'CLAUDE.md');
-    const outside = exists(file) ? read(file).replace(BLOCK_RE, '') : '';
-    if (!outside.includes('@AGENTS.md') && upsertBlock(file, '@AGENTS.md')) done.push('updated CLAUDE.md (imports AGENTS.md)');
+    const [name, stale] = personal ? ['CLAUDE.local.md', 'CLAUDE.md'] : ['CLAUDE.md', 'CLAUDE.local.md'];
+    removeBlock(path.join(root, stale));
+    const shared = path.join(root, 'CLAUDE.md');
+    const outside = exists(shared) ? read(shared).replace(BLOCK_RE, '') : '';
+    if (!outside.includes('@AGENTS.md') && upsertBlock(path.join(root, name), '@AGENTS.md')) done.push(`updated ${name} (imports AGENTS.md)`);
+    mine.push(name);
   }
   for (const agent of agents) {
-    const [rel, events, base] = hookConfigs[agent]();
-    try { mergeHooks(path.join(root, rel), events, base); done.push(`registered hooks in ${rel}`); }
+    const [rel, events, base, stale] = hookConfigs[agent](personal);
+    if (stale) stripHooks(path.join(root, stale));
+    try { mergeHooks(path.join(root, rel), events, base); done.push(`registered hooks in ${rel}`); mine.push(rel); }
     catch (e) { if (!(e instanceof HarborError)) throw e; notes.push(`Skipped ${rel}: ${e.message}.`); }
   }
+
+  const exclude = git(root, ['rev-parse', '--git-path', 'info/exclude']);
+  if (!exclude) {
+    if (personal) notes.push('This is not a git repository, so there is nothing to hide from git.');
+  } else if (personal) {
+    const prefix = git(root, ['rev-parse', '--show-prefix']) ?? '';
+    const tracked = mine.filter((f) => git(root, ['ls-files', '--', f]));
+    const hidden = mine.filter((f) => !tracked.includes(f) && exists(path.join(root, f)));
+    if (upsertBlock(path.resolve(root, exclude), hidden.map((f) => `/${prefix}${f}`).join('\n'), EXCLUDE, EXCLUDE_RE)) done.push(`hid ${hidden.join(', ')} from git in ${exclude}`);
+    if (tracked.length) notes.push(`Already tracked by git, so harbor's changes to them still show up in git status: ${tracked.join(', ')}. Leave them out of your commits.`);
+  } else removeBlock(path.resolve(root, exclude), EXCLUDE_RE);
 
   if (old && typeof args.lang === 'string' && args.lang !== lang) notes.push(`This ledger already uses "${lang}"; --lang ${args.lang} was ignored.`);
   if (agents.includes('codex')) notes.push('Codex runs project hooks only after you trust them: open Codex in this project and run /hooks.');
   print(`Memory Harbor ${VERSION} is ready in ${root}`);
   for (const line of done) print(`  ${line}`);
   for (const line of notes) print(`Note: ${line}`);
-  print(`Next: commit ${DIR}/ and the agent files, then ask your agent to fill in ${DIR}/PROJECT.md.`);
+  print(personal
+    ? `Next: ask your agent to fill in ${DIR}/PROJECT.md. Personal mode keeps the ledger out of git, so back it up yourself.`
+    : `Next: commit ${DIR}/ and the agent files, then ask your agent to fill in ${DIR}/PROJECT.md.`);
 }
 
 function main() {
