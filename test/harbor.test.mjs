@@ -310,3 +310,8 @@ test('hooks stay silent and succeed when something is wrong', () => {
   assert.equal(outside.stdout, '');
   assert.equal(spawnSync(process.execPath, [CLI, 'status'], { cwd: os.tmpdir(), encoding: 'utf8' }).status, 1);
 });
+
+test('package.json and the script report the same version', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(spawnSync(process.execPath, [CLI, '--version'], { encoding: 'utf8' }).stdout.trim(), pkg.version);
+});

@@ -1,6 +1,6 @@
 {
   "name": "memory-harbor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Project context ledger that lets any AI coding agent pick up where the last one left off.",
   "type": "module",
   "bin": {
