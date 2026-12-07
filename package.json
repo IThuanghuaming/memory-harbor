@@ -27,5 +27,6 @@
     "context",
     "memory",
     "handoff"
-  ]
+  ],
+  "license": "MIT"
 }
