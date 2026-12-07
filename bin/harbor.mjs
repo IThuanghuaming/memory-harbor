@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const SELF = fileURLToPath(import.meta.url);
 const DIR = '.harbor';
 const SCRIPT = '.harbor/bin/harbor.mjs';

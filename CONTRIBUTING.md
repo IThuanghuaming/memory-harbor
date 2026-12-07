@@ -27,7 +27,7 @@ npm test
 - **Keep the two languages in the same shape.** Ledger text (headings, rules, hook messages) lives in `T.en` and `T.zh` in `bin/harbor.mjs`.
 - **Keep both READMEs in sync.**
 - **Hooks must never break an agent session.** A hook that fails only writes a line to `.harbor/tmp/hook.log`.
-- **The version is in two places:** `package.json` and `VERSION` in `bin/harbor.mjs`. Change both.
+- **The version is in two places:** `package.json` and `VERSION` in `bin/harbor.mjs`. Change both; `npm test` fails when they differ.
 
 ## Pull requests
 
